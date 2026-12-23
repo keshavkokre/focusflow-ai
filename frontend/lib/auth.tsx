@@ -4,11 +4,12 @@ import React, {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { getApiBaseUrl, verifySession, apiRequest, fetchWithFallback } from './api';
+import { verifySession, apiRequest, fetchWithFallback } from './api';
 
 export interface User {
   id: string;
@@ -107,6 +108,7 @@ export function AuthProvider({
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const authRequestInFlight = useRef(false);
 
   const router = useRouter();
   const pathname = usePathname();
@@ -213,6 +215,10 @@ export function AuthProvider({
     email: string,
     password: string
   ): Promise<AuthResult> => {
+    if (authRequestInFlight.current) {
+      return { success: false, error: 'An authentication request is already in progress.' };
+    }
+
     if (!email || !password) {
       return {
         success: false,
@@ -221,6 +227,7 @@ export function AuthProvider({
       };
     }
 
+    authRequestInFlight.current = true;
     setIsLoading(true);
 
     try {
@@ -236,7 +243,8 @@ export function AuthProvider({
             password,
           }),
         },
-        1
+        1,
+        20_000
       );
 
       let data: {
@@ -316,6 +324,7 @@ export function AuthProvider({
           : 'Unable to connect to the server. Please make sure the backend is running on port 5001.',
       };
     } finally {
+      authRequestInFlight.current = false;
       setIsLoading(false);
     }
   };
@@ -329,6 +338,10 @@ export function AuthProvider({
     email: string,
     password: string
   ): Promise<AuthResult> => {
+    if (authRequestInFlight.current) {
+      return { success: false, error: 'An authentication request is already in progress.' };
+    }
+
     if (
       !name.trim() ||
       !email.trim() ||
@@ -341,6 +354,7 @@ export function AuthProvider({
       };
     }
 
+    authRequestInFlight.current = true;
     setIsLoading(true);
 
     try {
@@ -358,7 +372,8 @@ export function AuthProvider({
             confirmPassword: password,
           }),
         },
-        1
+        1,
+        20_000
       );
 
       let data: {
@@ -455,12 +470,20 @@ export function AuthProvider({
         error
       );
 
+      const isProductionClient =
+        typeof window !== 'undefined' &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1';
+
       return {
         success: false,
         error:
-          'Unable to connect to the server. Please make sure the backend is running on port 5001.',
+          isProductionClient
+            ? 'Unable to connect to the authentication service. Please check your connection or try again.'
+            : 'Unable to connect to the server. Please make sure the backend is running on port 5001.',
       };
     } finally {
+      authRequestInFlight.current = false;
       setIsLoading(false);
     }
   };
