@@ -71,10 +71,15 @@ export default function RegisterPage() {
     }
     setError(null);
     setLoading(true);
-    const result = await register(name.trim(), email, password);
-    setLoading(false);
-    if (!result.success) {
-      setError(result.error || "Registration failed.");
+    try {
+      const result = await register(name.trim(), email, password);
+      if (!result.success) {
+        setError(result.error || "Registration failed.");
+      }
+    } catch {
+      setError("Unable to complete registration. Please try again.");
+    } finally {
+      setLoading(false);
     }
   };
 

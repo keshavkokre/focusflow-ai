@@ -2,7 +2,7 @@
 
 > **AI-Powered Study Focus & Distraction Intelligence Platform**
 
-FocusFlow AI is a professional, full-stack SaaS platform designed to monitor tab switching, idle durations, and micro-behavioral typing/mouse interactions, calculate real-time Focus Scores (0–100), generate instant distraction alerts via Socket.io, and store analytics in MongoDB Atlas.
+FocusFlow AI is a full-stack productivity platform that monitors focus sessions and behavioral signals, calculates focus scores, sends live alerts over Socket.IO, and stores application data in PostgreSQL through the backend's `pg` connection pool. Supabase may host the PostgreSQL database; the backend connects using `DATABASE_URL`.
 
 ---
 
@@ -38,13 +38,15 @@ FOCUSFLOW-AI/
 ### 1. Launch Backend Server
 ```powershell
 cd backend
+npm ci
 npm start
 ```
-Server runs at `http://localhost:5000`
+Before starting, copy `backend/.env.example` to `backend/.env` and configure its backend-only settings, including `DATABASE_URL`. It runs at `http://localhost:5001` by default.
 
 ### 2. Launch Next.js Frontend Application
 ```powershell
 cd frontend
+npm ci
 npm run dev
 ```
 Open [http://localhost:3000](http://localhost:3000) in your browser.

@@ -269,7 +269,8 @@ export function getAuthToken(): string | null {
 export async function fetchWithFallback(
   pathOrUrl: string,
   options: RequestInit = {},
-  retries = 1
+  retries = 1,
+  timeoutMs = 30_000
 ): Promise<Response> {
   const cleanPath = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
   const isAbsolute = pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://');
@@ -302,11 +303,27 @@ export async function fetchWithFallback(
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= retries; attempt++) {
     for (const url of candidates) {
+      const controller = new AbortController();
+      const timeout = setTimeout(
+        () => controller.abort(new DOMException('The request timed out.', 'TimeoutError')),
+        timeoutMs
+      );
+      const upstreamSignal = options.signal;
+      const abortFromUpstream = () => controller.abort(upstreamSignal?.reason);
+      if (upstreamSignal?.aborted) {
+        abortFromUpstream();
+      } else {
+        upstreamSignal?.addEventListener('abort', abortFromUpstream, { once: true });
+      }
+
       try {
-        const res = await fetch(url, options);
+        const res = await fetch(url, { ...options, signal: controller.signal });
         return res;
       } catch (err) {
         lastError = err;
+      } finally {
+        clearTimeout(timeout);
+        upstreamSignal?.removeEventListener('abort', abortFromUpstream);
       }
     }
     if (attempt < retries) {
@@ -342,11 +359,13 @@ export async function verifySession(): Promise<boolean> {
       cache: 'no-store',
     }, 0);
 
-    if (response.status === 401 || response.status === 404) {
+    if (response.status === 401) {
       return false;
     }
 
-    return response.ok;
+    // Only an explicit auth rejection should clear a stored session. Backend
+    // errors and route/configuration failures are temporary until proven otherwise.
+    return true;
   } catch {
     // Network error — backend may be restarting. Don't log the user out.
     return true;
@@ -1702,7 +1721,7 @@ export interface AdaptiveCheckResponse {
     whatIsAffected: string;
     atRiskDeadlines?: Array<{ id: string; title: string; priority: string }>;
   };
-  proposedItems?: any[];
+  proposedItems?: unknown[];
   proposedDeltaMinutes?: number;
 }
 
@@ -2025,7 +2044,7 @@ export async function syncBillingSubscription() {
   return apiRequest<{
     success: boolean;
     message: string;
-    subscription: any;
+    subscription: Record<string, unknown> | null;
     isPro: boolean;
   }>("/api/billing/subscription/sync", {
     method: "POST",
@@ -2253,7 +2272,7 @@ export interface ProjectPodActivity {
   user_id: string;
   user_name?: string;
   action: string;
-  details: Record<string, any>;
+  details: Record<string, unknown>;
   created_at: string;
 }
 
@@ -2369,7 +2388,7 @@ export async function controlCollaborationRoomTimer(id: string, action: 'start' 
   });
 }
 
-export async function startCollaborationRoomSession(id: string): Promise<{ success: boolean; session: any }> {
+export async function startCollaborationRoomSession(id: string): Promise<{ success: boolean; session: FocusSession }> {
   return apiRequest(`/api/collaboration/rooms/${id}/session/start`, {
     method: 'POST',
   });

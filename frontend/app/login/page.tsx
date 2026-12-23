@@ -1,6 +1,6 @@
-import { AuthShell, AuthBrand } from "@/components/auth/AuthShell";
 "use client";
 
+import { AuthShell, AuthBrand } from "@/components/auth/AuthShell";
 import React, { FormEvent, useState, useEffect } from "react";
 import Link from "next/link";
 import {
