@@ -72,6 +72,7 @@ export default function CheckoutClient() {
   const [planKey, setPlanKey] = useState<string | null>(null);
   const [scriptReady, setScriptReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [retryAvailable, setRetryAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -86,6 +87,7 @@ export default function CheckoutClient() {
   const startCheckout = async () => {
     if (!user || planKey !== "pro" || busy) return;
     setBusy(true);
+    setRetryAvailable(false);
     setError(null);
     setMessage(null);
 
@@ -151,11 +153,13 @@ export default function CheckoutClient() {
                 : "Payment verification failed. Contact support before trying again.",
             );
             setBusy(false);
+            setRetryAvailable(true);
           }
         },
         modal: {
           ondismiss: () => {
             setBusy(false);
+            setRetryAvailable(true);
             setMessage(null);
             setError("Checkout was closed without completing authorization. No charges were made, and your account remains on the Free plan.");
           },
@@ -168,6 +172,7 @@ export default function CheckoutClient() {
             "Payment or mandate authorization could not be completed. Your account was not charged and remains on the Free plan.",
         );
         setBusy(false);
+        setRetryAvailable(true);
       });
       checkout.open();
     } catch (checkoutError) {
@@ -177,6 +182,7 @@ export default function CheckoutClient() {
           : "Unable to start checkout. Please try again.",
       );
       setBusy(false);
+      setRetryAvailable(true);
     }
   };
 
@@ -268,7 +274,7 @@ export default function CheckoutClient() {
                       Connecting to Razorpay…
                     </>
                   ) : (
-                    "Continue to secure payment"
+                    retryAvailable ? "Retry authorization" : "Continue to secure payment"
                   )}
                 </button>
                 {!scriptReady && (

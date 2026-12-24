@@ -481,3 +481,77 @@ test("Regression: createSubscription strictly resolves authenticated user from D
     global.fetch = previousFetch;
   }
 });
+
+test("Razorpay payment.failed webhook resolves its subscription_id and records failure", async () => {
+  const originalConnect = pool.connect;
+  const statements = [];
+  pool.connect = async () => ({
+    async query(sql, params) {
+      statements.push({ sql, params });
+      if (sql.includes("INSERT INTO billing_webhook_events")) {
+        return { rowCount: 1, rows: [{ event_id: params[0] }] };
+      }
+      if (sql.includes("SELECT id, user_id, status FROM user_subscriptions")) {
+        return { rowCount: 1, rows: [{ id: "local-sub", user_id: "user-a", status: "created" }] };
+      }
+      return { rowCount: 1, rows: [] };
+    },
+    release() {},
+  });
+
+  const rawBody = Buffer.from(JSON.stringify({
+    event: "payment.failed",
+    payload: { payment: { entity: { id: "pay_failed_1", subscription_id: "sub_owned_1" } } },
+  }));
+  const response = makeResponse();
+  try {
+    await billingController.handleWebhook({
+      rawBody,
+      body: rawBody,
+      headers: {
+        "x-razorpay-signature": billingController.createSignature(process.env.RAZORPAY_WEBHOOK_SECRET, rawBody),
+      },
+    }, response);
+    assert.equal(response.statusCode, 200);
+    const lookup = statements.find(({ sql }) => sql.includes("SELECT id, user_id, status FROM user_subscriptions"));
+    assert.equal(lookup.params[0], "sub_owned_1");
+    const update = statements.find(({ sql }) => sql.includes("UPDATE user_subscriptions"));
+    assert.equal(update.params[0], "failed");
+    assert.equal(update.params[1], "pay_failed_1");
+  } finally {
+    pool.connect = originalConnect;
+  }
+});
+
+test("Razorpay webhook rolls back an early event so Razorpay can retry it", async () => {
+  const originalConnect = pool.connect;
+  const statements = [];
+  pool.connect = async () => ({
+    async query(sql) {
+      statements.push(sql);
+      if (sql.includes("INSERT INTO billing_webhook_events")) return { rowCount: 1, rows: [{}] };
+      if (sql.includes("SELECT id, user_id, status FROM user_subscriptions")) return { rowCount: 0, rows: [] };
+      return { rowCount: 0, rows: [] };
+    },
+    release() {},
+  });
+  const rawBody = Buffer.from(JSON.stringify({
+    event: "subscription.activated",
+    payload: { subscription: { entity: { id: "sub_not_inserted_yet", status: "active" } } },
+  }));
+  const response = makeResponse();
+  try {
+    await billingController.handleWebhook({
+      rawBody,
+      body: rawBody,
+      headers: {
+        "x-razorpay-signature": billingController.createSignature(process.env.RAZORPAY_WEBHOOK_SECRET, rawBody),
+      },
+    }, response);
+    assert.equal(response.statusCode, 500);
+    assert.ok(statements.includes("ROLLBACK"));
+    assert.ok(!statements.includes("COMMIT"));
+  } finally {
+    pool.connect = originalConnect;
+  }
+});

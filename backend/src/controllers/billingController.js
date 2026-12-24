@@ -679,16 +679,18 @@ async function handleWebhook(req, res) {
     return res.status(400).json({ error: "Invalid webhook JSON payload." });
   }
 
+  // Razorpay supplies an event ID header. Keep a deterministic fallback for
+  // proxies that strip it so webhook retries still remain idempotent.
   const eventId =
     req.headers["x-razorpay-event-id"] ||
     payload.event_id ||
-    payload.id ||
-    `evt_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    `evt_${crypto.createHash("sha256").update(rawBody).digest("hex")}`;
 
   const eventName = payload.event;
   const subEntity = payload.payload?.subscription?.entity;
   const paymentEntity = payload.payload?.payment?.entity;
-  const subscriptionId = subEntity?.id || paymentEntity?.invoice_id || null;
+  const subscriptionId =
+    subEntity?.id || paymentEntity?.subscription_id || null;
 
   if (!subscriptionId && !subEntity?.id) {
     return res.status(200).json({ received: true, message: "Event acknowledged (no subscription entity)." });
@@ -723,9 +725,10 @@ async function handleWebhook(req, res) {
     );
 
     if (!subRes.rows[0]) {
-      // Record not created yet or webhook arrived early
-      await client.query("COMMIT");
-      return res.status(200).send("Subscription not found locally; acknowledged.");
+      // The subscription API call can race the DB insert. Roll back the event
+      // record and ask Razorpay to retry after the local association exists.
+      await client.query("ROLLBACK");
+      return res.status(500).send("Subscription association is not ready; retry webhook.");
     }
 
     const currentRecord = subRes.rows[0];
