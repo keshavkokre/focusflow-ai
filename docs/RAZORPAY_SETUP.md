@@ -34,10 +34,11 @@ must be entered directly into the backend host.
 3. Add the Razorpay API key ID and secret as `RAZORPAY_KEY_ID` and
    `RAZORPAY_KEY_SECRET`.
 4. Add a webhook pointing to `https://<your-backend-host>/api/billing/webhook`.
-   Enable the subscription events `subscription.activated`,
+   Enable the subscription events `subscription.authenticated`,
+   `subscription.activated`, `subscription.pending`,
    `subscription.charged`, `subscription.resumed`, `subscription.paused`,
    `subscription.halted`, `subscription.cancelled`, and
-   `subscription.completed`.
+   `subscription.completed`, plus the payment event `payment.failed`.
 5. Copy that webhook's secret into `RAZORPAY_WEBHOOK_SECRET`.
 6. Restart the backend so the environment configuration is loaded.
 
@@ -51,6 +52,10 @@ The backend checks the configured plan's currency, billing period and amount
 against the displayed FocusFlow Pro price before it creates a subscription.
 Subscriptions are associated with the authenticated FocusFlow account, and
 the webhook signature is checked before any billing status is updated.
+The browser uses Razorpay Standard Checkout with that subscription ID; Razorpay
+renders its dynamic UPI Autopay QR on supported desktop checkouts. Retrying
+authorization reopens the same pending subscription, while Pro is granted only
+after server verification confirms the subscription and captured payment.
 
 FocusFlow Pro access is granted only while the subscription is active. The AI
 Planner, Smart Focus Mode, focus-monitoring write endpoints, AI insights,
