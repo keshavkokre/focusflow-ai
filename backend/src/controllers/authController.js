@@ -631,20 +631,19 @@ exports.forgotPassword = async (req, res) => {
       });
     }
 
-    console.log(
-      `Password reset OTP generated for: ${sanitizedEmail} (Provider: ${emailRes?.provider || "default"})`
-    );
-
-    const isDev = process.env.NODE_ENV !== "production";
-    const isSimulated = emailRes?.simulated;
+    if (!emailRes?.success) {
+      user.resetOTP = null;
+      user.resetOTPExpire = null;
+      await user.save().catch(() => {});
+      return res.status(500).json({
+        success: false,
+        message: "We could not send a reset code right now. Please try again later.",
+      });
+    }
 
     return res.status(200).json({
       success: true,
-      message: isSimulated
-        ? "Password reset code generated. (Check server logs or configure Gmail SMTP to receive direct emails)."
-        : "If an account exists with this email, you will receive a password reset code shortly.",
-      emailSent: Boolean(emailRes?.success),
-      ...(isDev && isSimulated ? { debugOtp: otp } : {}),
+      message: genericMessage,
     });
 
 

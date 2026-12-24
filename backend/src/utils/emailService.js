@@ -19,8 +19,8 @@ const RESEND_OWNER_EMAIL = (
 ).toLowerCase().trim();
 
 // Gmail SMTP configuration (sends to ANY user without custom domain)
-const GMAIL_USER = process.env.GMAIL_USER || process.env.EMAIL_USER || 'keshavkokre30@gmail.com';
-const GMAIL_PASS = process.env.GMAIL_APP_PASSWORD || process.env.GMAIL_PASS || process.env.EMAIL_PASS || 'lflqyymhyyjaixmf';
+const GMAIL_USER = process.env.GMAIL_USER || process.env.EMAIL_USER;
+const GMAIL_PASS = process.env.GMAIL_APP_PASSWORD || process.env.GMAIL_PASS || process.env.EMAIL_PASS;
 
 // Generic SMTP configuration
 const SMTP_HOST = process.env.SMTP_HOST;
@@ -58,8 +58,9 @@ function initializeTransporter() {
       connectionTimeout: 8000,
       greetingTimeout: 8000,
       socketTimeout: 12000,
+      dnsTimeout: 8000,
     });
-    console.log(`✅ Nodemailer Gmail SMTP configured for: ${GMAIL_USER} (sends to ALL users)`);
+    console.log("[Email] Gmail SMTP transporter initialized.");
     return;
   }
 
@@ -72,6 +73,9 @@ function initializeTransporter() {
         user: SMTP_USER,
         pass: SMTP_PASS,
       },
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 12000,
     });
     console.log(`✅ Nodemailer custom SMTP configured: ${SMTP_HOST}:${SMTP_PORT}`);
     return;
@@ -79,6 +83,19 @@ function initializeTransporter() {
 }
 
 initializeTransporter();
+
+async function verifyEmailTransporter() {
+  if (!nodemailerTransporter) return false;
+  try {
+    await nodemailerTransporter.verify();
+    console.info("[Email] SMTP transporter verification succeeded.");
+    return true;
+  } catch (error) {
+    console.error("[Email] SMTP transporter verification failed.", { code: error?.code || "SMTP_VERIFY_FAILED" });
+    return false;
+  }
+}
+if (nodemailerTransporter) void verifyEmailTransporter();
 
 // =====================================================
 // STARTUP DIAGNOSTICS
@@ -138,8 +155,9 @@ function escapeHtml(value) {
 
 async function sendEmail({ to, subject, html, text, replyTo, purpose = "notification", meta = {} }) {
   const recipientEmail = String(to).toLowerCase().trim();
-  const fromAddress = GMAIL_USER
-    ? `"FocusFlow AI" <${GMAIL_USER}>`
+  const smtpSender = GMAIL_USER || (SMTP_HOST ? SMTP_USER : null);
+  const fromAddress = smtpSender
+    ? `"FocusFlow AI" <${smtpSender}>`
     : RESEND_FROM_EMAIL;
 
   // 1. Try Nodemailer SMTP first if configured (reaches ALL recipients worldwide)
@@ -155,11 +173,13 @@ async function sendEmail({ to, subject, html, text, replyTo, purpose = "notifica
       if (replyTo) {
         mailOptions.replyTo = replyTo;
       }
+      console.info(`[Email] Send attempt via SMTP (${purpose}).`);
       const info = await nodemailerTransporter.sendMail(mailOptions);
-      console.log(`✅ [Nodemailer SMTP] Email (${purpose}) sent to ${recipientEmail} [ID: ${info.messageId}]`);
+      if (!info.accepted?.length || info.rejected?.length) throw Object.assign(new Error("SMTP did not accept the intended recipient."), { code: "SMTP_RECIPIENT_REJECTED" });
+      console.info("[Email] SMTP accepted message.", { purpose, acceptedCount: info.accepted.length, rejectedCount: info.rejected?.length || 0, messageId: info.messageId });
       return { success: true, provider: "nodemailer", messageId: info.messageId };
     } catch (smtpErr) {
-      console.error(`❌ [Nodemailer SMTP Error] Failed to send to ${recipientEmail}:`, smtpErr.message);
+      console.error("[Email] SMTP send failed.", { purpose, code: smtpErr?.code || "SMTP_SEND_FAILED" });
       // Fall through to try Resend if available
     }
   }
@@ -206,7 +226,8 @@ async function sendEmail({ to, subject, html, text, replyTo, purpose = "notifica
         throw new Error(`Resend rejected email: ${errorMsg}`);
       }
 
-      console.log(`✅ [Resend] Email (${purpose}) sent to ${recipientEmail} [ID: ${result.data?.id}]`);
+      if (!result.data?.id) throw new Error("Email provider did not confirm acceptance.");
+      console.info("[Email] Resend accepted message.", { purpose, messageId: result.data.id });
       return { success: true, provider: "resend", id: result.data?.id };
     } catch (err) {
       const msg = err?.message || String(err);
@@ -235,24 +256,15 @@ async function sendEmail({ to, subject, html, text, replyTo, purpose = "notifica
   }
 
   // 3. Fallback when neither SMTP nor Resend can deliver live
-  logNoProviderWarning(recipientEmail, purpose, meta);
-  return {
-    success: false,
-    simulated: true,
-    provider: "simulated_console",
-    meta,
-  };
+  console.error("[Email] No configured provider accepted the message.", { purpose });
+  return { success: false, provider: "none" };
 }
 
 function logSandboxRestrictionWarning(recipient, purpose, meta) {
   console.log("\n" + "=".repeat(74));
   console.log("⚠️  [EMAIL ADVISORY: RESEND SANDBOX RESTRICTION]");
-  console.log(`   Destination Recipient : ${recipient}`);
-  console.log(`   Resend Account Owner  : ${RESEND_OWNER_EMAIL}`);
+  console.warn("   Provider sandbox rejected this recipient.");
   console.log(`   Email Category        : ${purpose}`);
-  if (meta?.otp) {
-    console.log(`   🔑 GENERATED OTP CODE  : >>> ${meta.otp} <<<`);
-  }
   console.log("   Notice: Resend's free 'onboarding@resend.dev' sender only delivers");
   console.log("   to the registered account owner. To send live emails to ANY user:");
   console.log("   👉 Option A (Recommended): Add GMAIL_USER and GMAIL_APP_PASSWORD in backend/.env");
@@ -263,9 +275,6 @@ function logSandboxRestrictionWarning(recipient, purpose, meta) {
 function logNoProviderWarning(recipient, purpose, meta) {
   console.log("\n" + "-".repeat(70));
   console.log(`ℹ️  [DEV EMAIL LOG - NO LIVE PROVIDER] To: ${recipient} | Type: ${purpose}`);
-  if (meta?.otp) {
-    console.log(`🔑 PASSWORD RESET CODE: ${meta.otp}`);
-  }
   console.log("-".repeat(70) + "\n");
 }
 
@@ -462,7 +471,7 @@ async function sendPasswordResetOTPEmail(email, otp, userName) {
     subject: "Password Reset Code - FocusFlow AI",
     html,
     purpose: "password_reset_otp",
-    meta: { otp: safeOtp, user: safeName },
+    meta: { user: safeName },
   });
 }
 
